@@ -26,12 +26,14 @@ import { confirmAction, showRequestError } from '../../src/services/dialogs';
 import { listAnimations, UNDO_TIMEOUT_MS } from '../../src/theme/motion';
 import { fontSize, spacing } from '../../src/theme/spacing';
 import { routes } from '../../src/types/navigation';
-import { Task, TaskStatusFilter } from '../../src/types/task';
+import { Task, TaskSortMode, TaskStatusFilter } from '../../src/types/task';
 import {
   countTasks,
   getNextStatus,
   selectVisibleTasks,
+  sortModeLabels,
   statusFilterLabels,
+  taskSortModes,
   taskStatusFilters,
   taskToInput,
 } from '../../src/utils/task';
@@ -39,6 +41,11 @@ import {
 const statusOptions: SegmentOption<TaskStatusFilter>[] = taskStatusFilters.map((status) => ({
   value: status,
   label: statusFilterLabels[status],
+}));
+
+const sortOptions: SegmentOption<TaskSortMode>[] = taskSortModes.map((mode) => ({
+  value: mode,
+  label: sortModeLabels[mode],
 }));
 
 /** Один и тот же пустой массив, чтобы useMemo не пересчитывался, пока данных нет. */
@@ -50,6 +57,8 @@ export default function TaskListScreen() {
   // В Context больше нет задач: здесь только UI-состояние экрана (поиск, фильтр, плашка отмены).
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<TaskStatusFilter>('all');
+  // ЛР №8, собственная функция: порядок списка — по приоритету или по сроку сдачи.
+  const [sort, setSort] = useState<TaskSortMode>('priority');
   const [lastDeleted, setLastDeleted] = useState<DeletedTask | null>(null);
   // Отдельный флаг для pull-to-refresh: isRefetching стал бы true и после каждой мутации
   // (инвалидация тоже перезапрашивает список), и спиннер дёргался бы без жеста пользователя.
@@ -71,8 +80,13 @@ export default function TaskListScreen() {
   const allTasks = allTasksQuery.data ?? NO_TASKS;
   const listTasks = listQuery.data ?? NO_TASKS;
   const stats = useMemo(() => countTasks(allTasks), [allTasks]);
-  // Поиск и сортировка по приоритету остаются на клиенте.
-  const visibleTasks = useMemo(() => selectVisibleTasks(listTasks, { search, status }), [listTasks, search, status]);
+  // Поиск и сортировка выполняются на клиенте.
+  const visibleTasks = useMemo(
+    () => selectVisibleTasks(listTasks, { search, status, sort }),
+    [listTasks, search, status, sort]
+  );
+  // Пустое состояние собственной функции: сортировать по сроку нечего, если сроков нет ни у одной задачи.
+  const noDueDates = sort === 'dueDate' && visibleTasks.length > 0 && visibleTasks.every((task) => !task.dueDate);
 
   // ---------- Действия ----------
 
@@ -205,6 +219,12 @@ export default function TaskListScreen() {
           returnKeyType="search"
         />
         <SegmentedControl options={statusOptions} value={status} onChange={setStatus} />
+        <SegmentedControl options={sortOptions} value={sort} onChange={setSort} />
+        {noDueDates ? (
+          <Text style={[styles.hint, { color: colors.subtitle }]}>
+            Ни у одной задачи не указан срок сдачи — добавьте его при редактировании, и список выстроится по дедлайнам.
+          </Text>
+        ) : null}
 
         {refreshFailed ? (
           <Card style={[styles.banner, { borderColor: colors.warning }]}>
@@ -274,6 +294,7 @@ const styles = StyleSheet.create({
   },
   header: { fontSize: fontSize.heading, fontWeight: '700' },
   addButton: { marginBottom: spacing.sm + spacing.xs },
+  hint: { fontSize: fontSize.caption + 1, marginBottom: spacing.sm },
   banner: { gap: spacing.sm, marginTop: spacing.sm },
   bannerText: { fontSize: fontSize.body },
   listContent: { flexGrow: 1, paddingHorizontal: spacing.md, paddingBottom: spacing.md },

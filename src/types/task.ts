@@ -35,6 +35,9 @@ export type UpdateTaskInput = Partial<CreateTaskInput>;
 /** Фильтр списка: конкретный статус или все задачи. */
 export type TaskStatusFilter = TaskStatus | 'all';
 
+/** Порядок задач в списке (ЛР №8): по приоритету, по сроку сдачи или по названию. */
+export type TaskSortMode = 'priority' | 'dueDate' | 'title';
+
 export interface TaskStats {
   total: number;
   active: number;

@@ -4,6 +4,7 @@ import {
   TaskDraft,
   TaskDraftErrors,
   TaskPriority,
+  TaskSortMode,
   TaskStats,
   TaskStatus,
   TaskStatusFilter,
@@ -51,6 +52,47 @@ export function sortByPriority(tasks: readonly Task[]): Task[] {
   return [...tasks].sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
 }
 
+/**
+ * ЛР №8, собственная функция: сортировка по сроку сдачи.
+ * Ближайшие (и просроченные) сроки — сверху, задачи без срока — в конце.
+ * При одинаковом сроке выше задача с бо́льшим приоритетом.
+ * Даты в формате ГГГГ-ММ-ДД можно сравнивать как строки: '2026-12-01' < '2026-12-15'.
+ */
+export function sortByDueDate(tasks: readonly Task[]): Task[] {
+  return [...tasks].sort((a, b) => {
+    if (a.dueDate !== b.dueDate) {
+      if (!a.dueDate) return 1; // без срока — вниз
+      if (!b.dueDate) return -1;
+      return a.dueDate < b.dueDate ? -1 : 1;
+    }
+    return priorityRank[a.priority] - priorityRank[b.priority];
+  });
+}
+
+/**
+ * Сортировка по названию в алфавитном порядке (А→Я).
+ * localeCompare с 'ru' правильно сравнивает русские буквы (например, «ё»),
+ * а sensitivity: 'base' не различает заглавные и строчные.
+ */
+export function sortByTitle(tasks: readonly Task[]): Task[] {
+  return [...tasks].sort((a, b) => a.title.localeCompare(b.title, 'ru', { sensitivity: 'base' }));
+}
+
+export const taskSortModes: readonly TaskSortMode[] = ['priority', 'dueDate', 'title'];
+
+// Подписи короткие: три кнопки должны поместиться в одну строку.
+export const sortModeLabels: Record<TaskSortMode, string> = {
+  priority: 'Приоритет',
+  dueDate: 'Срок',
+  title: 'Название',
+};
+
+const sorters: Record<TaskSortMode, (tasks: readonly Task[]) => Task[]> = {
+  priority: sortByPriority,
+  dueDate: sortByDueDate,
+  title: sortByTitle,
+};
+
 export function filterByStatus(tasks: readonly Task[], filter: TaskStatusFilter): Task[] {
   if (filter === 'all') return [...tasks];
   return tasks.filter((task) => task.status === filter);
@@ -71,11 +113,13 @@ export function filterTasks(tasks: readonly Task[], query: string): Task[] {
 export interface TaskListQuery {
   search: string;
   status: TaskStatusFilter;
+  sort: TaskSortMode;
 }
 
 /** Задачи, которые нужно показать в списке: фильтр по статусу → поиск → сортировка. */
-export function selectVisibleTasks(tasks: readonly Task[], { search, status }: TaskListQuery): Task[] {
-  return sortByPriority(filterTasks(filterByStatus(tasks, status), search));
+export function selectVisibleTasks(tasks: readonly Task[], { search, status, sort }: TaskListQuery): Task[] {
+  const filtered = filterTasks(filterByStatus(tasks, status), search);
+  return sorters[sort](filtered);
 }
 
 /** Задача просрочена, если она не выполнена, а срок сдачи (включительно) уже прошёл. */

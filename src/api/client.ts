@@ -1,7 +1,8 @@
 /**
  * Общий HTTP-клиент учебного Campus API.
  *
- * Все запросы проходят через `apiRequest`, поэтому разбор ответа и ошибок описан в одном месте:
+ * Все запросы проходят через `apiRequest`, поэтому разбор ответа и ошибок описан в одном месте
+ * (в том числе понятные тексты ошибок для пользователя):
  * - `fetch` НЕ бросает исключение на 400–500, поэтому проверяем `response.ok` сами;
  * - у ответа 204 нет тела — `response.json()` для него не вызываем;
  * - ошибка сети (нет интернета, таймаут) превращается в `ApiError` со статусом 0,
@@ -18,11 +19,17 @@ export const NETWORK_ERROR_STATUS = 0;
 
 export class ApiError extends Error {
   readonly status: number;
+  /**
+   * Исходный текст ошибки от сервера (например, «Поле title должно быть строкой.»).
+   * Пользователю его НЕ показываем — он технический; нужен только для отладки.
+   */
+  readonly details?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, details?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.details = details;
   }
 
   get isUnauthorized(): boolean {
@@ -41,24 +48,34 @@ export function getErrorMessage(error: unknown, fallback = 'Что-то пошл
   return isApiError(error) ? error.message : fallback;
 }
 
-/** Сообщения на случай, если сервер не прислал `{ error }` (например, ответ прокси). */
-const fallbackMessages: Record<number, string> = {
-  400: 'Некорректные данные запроса.',
-  401: 'Требуется авторизация.',
-  404: 'Запись не найдена.',
-  500: 'Внутренняя ошибка сервера. Попробуйте позже.',
+/**
+ * Понятные пользователю сообщения по HTTP-статусу (ЛР №8: без технических текстов сервера).
+ * Текст сервера сохраняется в ApiError.details для отладки.
+ */
+const userMessages: Record<number, string> = {
+  400: 'Проверьте введённые данные и попробуйте снова.',
+  401: 'Сессия истекла. Войдите снова.',
+  403: 'Нет доступа к этой записи.',
+  404: 'Запись не найдена. Возможно, она уже удалена.',
+  429: 'Слишком много запросов. Подождите немного и повторите.',
 };
 
-async function readErrorMessage(response: Response): Promise<string> {
+function getUserMessage(status: number): string {
+  if (status >= 500) return 'Сервер временно недоступен. Попробуйте позже.';
+  return userMessages[status] ?? 'Не удалось выполнить запрос. Попробуйте позже.';
+}
+
+/** Текст `{ error }` из ответа сервера — только для ApiError.details. */
+async function readServerError(response: Response): Promise<string | undefined> {
   try {
     const body: unknown = await response.json();
     if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
       return body.error;
     }
   } catch {
-    // Тело не JSON — используем стандартное сообщение ниже.
+    // Тело не JSON — подробностей нет.
   }
-  return fallbackMessages[response.status] ?? `Ошибка сервера (${response.status}).`;
+  return undefined;
 }
 
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
@@ -97,7 +114,7 @@ export async function apiRequest<T>(path: string, { json, headers, ...init }: Ap
   }
 
   if (!response.ok) {
-    throw new ApiError(response.status, await readErrorMessage(response));
+    throw new ApiError(response.status, getUserMessage(response.status), await readServerError(response));
   }
 
   if (response.status === 204) return undefined as T;
