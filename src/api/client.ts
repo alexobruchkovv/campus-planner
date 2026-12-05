@@ -36,6 +36,11 @@ export class ApiError extends Error {
 
 export const isApiError = (error: unknown): error is ApiError => error instanceof ApiError;
 
+/** Текст ошибки для пользователя: сообщение сервера или общая фраза для неизвестных ошибок. */
+export function getErrorMessage(error: unknown, fallback = 'Что-то пошло не так. Попробуйте ещё раз.'): string {
+  return isApiError(error) ? error.message : fallback;
+}
+
 /** Сообщения на случай, если сервер не прислал `{ error }` (например, ответ прокси). */
 const fallbackMessages: Record<number, string> = {
   400: 'Некорректные данные запроса.',
@@ -107,7 +112,7 @@ export async function apiRequest<T>(path: string, { json, headers, ...init }: Ap
 /**
  * Доп. задание: запрос к защищённому маршруту.
  * Добавляет `Authorization: Bearer <token>`; о статусе ответа сообщает через `ApiError.status`.
- * Решение «выходить из сессии или нет» принимает вызывающий код (см. AuthContext) — и только при 401.
+ * Решение «выходить из сессии или нет» принимает вызывающий код (AuthContext.withAuth) — и только при 401.
  */
 export function authorizedFetch<T>(path: string, token: string, { headers, ...options }: ApiRequestOptions = {}) {
   const authHeaders = new Headers(headers);

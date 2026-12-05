@@ -7,7 +7,6 @@ import {
   TaskStats,
   TaskStatus,
   TaskStatusFilter,
-  UpdateTaskInput,
 } from '../types/task';
 import { isValidDateKey, parseDateKey, startOfDay } from './date';
 
@@ -87,23 +86,21 @@ export function isTaskOverdue(task: Pick<Task, 'status' | 'dueDate'>, now: Date 
   return due.getTime() < startOfDay(now).getTime();
 }
 
-// ---------- Создание и изменение ----------
+// ---------- Изменение ----------
 
 export function getNextStatus(status: TaskStatus): TaskStatus {
   return status === 'active' ? 'completed' : 'active';
 }
 
-export function buildTask(input: CreateTaskInput, id: string, now: Date = new Date()): Task {
+/** Данные для повторного создания удалённой задачи (кнопка «Отменить»). id и даты назначит сервер. */
+export function taskToInput(task: Task): CreateTaskInput {
   return {
-    ...input,
-    id,
-    status: 'active',
-    createdAt: now.toISOString(),
+    title: task.title,
+    subject: task.subject,
+    priority: task.priority,
+    dueDate: task.dueDate,
+    status: task.status,
   };
-}
-
-export function applyTaskUpdate(task: Task, input: UpdateTaskInput): Task {
-  return { ...task, ...input };
 }
 
 // ---------- Форма ----------
@@ -114,7 +111,6 @@ export function inputToDraft(values?: Partial<CreateTaskInput>): TaskDraft {
     subject: values?.subject ?? '',
     priority: values?.priority ?? 'medium',
     dueDate: values?.dueDate ?? '',
-    description: values?.description ?? '',
   };
 }
 
@@ -138,13 +134,13 @@ export function hasErrors(errors: TaskDraftErrors): boolean {
 
 export function draftToInput(draft: TaskDraft): CreateTaskInput {
   const dueDate = draft.dueDate.trim();
-  const description = draft.description.trim();
   return {
     title: draft.title.trim(),
     subject: draft.subject.trim(),
     priority: draft.priority,
-    dueDate: dueDate || undefined,
-    description: description || undefined,
+    // Именно null, а не undefined: JSON.stringify выбрасывает undefined,
+    // и PATCH тогда не очистил бы срок, который пользователь стёр в форме.
+    dueDate: dueDate || null,
   };
 }
 

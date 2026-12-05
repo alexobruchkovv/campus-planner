@@ -29,6 +29,8 @@ interface SwipeableTaskCardProps {
   onEdit: (id: string) => void;
   /** Запрос удаления: экран сам показывает подтверждение. */
   onDelete: (task: Task) => void;
+  /** Задача сейчас сохраняется или удаляется на сервере: карточка приглушена, свайп выключен. */
+  isBusy?: boolean;
 }
 
 /** Сколько миллисекунд после свайпа игнорировать нажатия внутри карточки. */
@@ -40,7 +42,14 @@ const PRESS_GUARD_MS = 350;
  *  влево — запросить удаление (с подтверждением).
  * Если палец отпущен раньше порога, карточка пружиной возвращается на место.
  */
-export default function SwipeableTaskCard({ task, onOpen, onToggleStatus, onEdit, onDelete }: SwipeableTaskCardProps) {
+export default function SwipeableTaskCard({
+  task,
+  onOpen,
+  onToggleStatus,
+  onEdit,
+  onDelete,
+  isBusy = false,
+}: SwipeableTaskCardProps) {
   const { colors } = useTheme();
   const isCompleted = task.status === 'completed';
 
@@ -68,6 +77,8 @@ export default function SwipeableTaskCard({ task, onOpen, onToggleStatus, onEdit
   const pan = useMemo(
     () =>
       Gesture.Pan()
+        // Пока запрос к серверу по этой задаче не завершён, свайп выключен.
+        .enabled(!isBusy)
         // Жест активируется только при заметном горизонтальном движении…
         .activeOffsetX([-SWIPE_ACTIVATION_OFFSET, SWIPE_ACTIVATION_OFFSET])
         // …и отменяется, если пользователь начал прокручивать список по вертикали.
@@ -97,7 +108,7 @@ export default function SwipeableTaskCard({ task, onOpen, onToggleStatus, onEdit
           // карточка плавно возвращается в исходное положение.
           translateX.value = withSpring(0, swipeSpring);
         }),
-    [translateX, markSwipeStarted, completeAction, deleteAction]
+    [translateX, markSwipeStarted, completeAction, deleteAction, isBusy]
   );
 
   // ---------- Анимированные стили ----------
@@ -142,7 +153,10 @@ export default function SwipeableTaskCard({ task, onOpen, onToggleStatus, onEdit
   const completeLabel = isCompleted ? '↺  Вернуть' : '✓  Выполнить';
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[styles.container, isBusy && styles.busy]}
+      accessibilityState={{ busy: isBusy }}
+    >
       {/* Фоновые области действий лежат под карточкой и открываются при её смещении. */}
       <Animated.View style={[styles.actionBg, styles.actionLeft, completeBgStyle]}>
         <Animated.Text style={[styles.actionText, { color: colors.onAccent }, completeLabelStyle]}>
@@ -183,6 +197,8 @@ export default function SwipeableTaskCard({ task, onOpen, onToggleStatus, onEdit
 
 const styles = StyleSheet.create({
   container: { marginBottom: spacing.sm },
+  // Во время запроса карточка приглушена и не принимает нажатий.
+  busy: { opacity: 0.5, pointerEvents: 'none' },
   actionBg: {
     position: 'absolute',
     top: 0,

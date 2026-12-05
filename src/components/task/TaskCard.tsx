@@ -121,9 +121,6 @@ export default function TaskCard({ task, onOpen, onToggleStatus, onEdit, onDelet
           <Text style={[styles.detailText, { color: colors.subtitle }]}>
             Создана: {formatDateString(task.createdAt)}
           </Text>
-          <Text style={[styles.description, { color: colors.text }]}>
-            {task.description || 'Описание не добавлено'}
-          </Text>
           <View style={styles.actions}>
             <AppButton title="Изменить" variant="secondary" size="sm" onPress={() => onEdit(task.id)} />
             <AppButton title="Удалить" variant="danger" size="sm" onPress={() => onDelete(task)} />
@@ -156,6 +153,5 @@ const styles = StyleSheet.create({
     gap: spacing.xs + 2,
   },
   detailText: { fontSize: fontSize.caption + 1 },
-  description: { fontSize: fontSize.body, lineHeight: 20 },
   actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
 });

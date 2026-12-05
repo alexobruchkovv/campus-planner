@@ -1,50 +1,97 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
+import { getErrorMessage } from '../../src/api/client';
 import SwipeableTaskCard from '../../src/components/task/SwipeableTaskCard';
 import TaskProgress from '../../src/components/task/TaskProgress';
 import TaskStatsBar from '../../src/components/task/TaskStatsBar';
 import AppButton from '../../src/components/ui/AppButton';
 import AppInput from '../../src/components/ui/AppInput';
+import Card from '../../src/components/ui/Card';
 import EmptyState from '../../src/components/ui/EmptyState';
+import LoadingState from '../../src/components/ui/LoadingState';
 import Screen from '../../src/components/ui/Screen';
 import SegmentedControl, { SegmentOption } from '../../src/components/ui/SegmentedControl';
 import UndoBar from '../../src/components/ui/UndoBar';
-import { useTasks } from '../../src/hooks/useTasks';
+import {
+  useCreateTask,
+  useDeleteTask,
+  usePendingTaskIds,
+  useUpdateTask,
+} from '../../src/features/tasks/useTaskMutations';
+import { useTasksQuery } from '../../src/features/tasks/useTasksQuery';
 import { useTheme } from '../../src/hooks/useTheme';
-import { confirmAction } from '../../src/services/dialogs';
+import { confirmAction, showRequestError } from '../../src/services/dialogs';
 import { listAnimations, UNDO_TIMEOUT_MS } from '../../src/theme/motion';
 import { fontSize, spacing } from '../../src/theme/spacing';
 import { routes } from '../../src/types/navigation';
 import { Task, TaskStatusFilter } from '../../src/types/task';
-import { countTasks, selectVisibleTasks, statusFilterLabels, taskStatusFilters } from '../../src/utils/task';
+import {
+  countTasks,
+  getNextStatus,
+  selectVisibleTasks,
+  statusFilterLabels,
+  taskStatusFilters,
+  taskToInput,
+} from '../../src/utils/task';
 
 const statusOptions: SegmentOption<TaskStatusFilter>[] = taskStatusFilters.map((status) => ({
   value: status,
   label: statusFilterLabels[status],
 }));
 
+/** Один и тот же пустой массив, чтобы useMemo не пересчитывался, пока данных нет. */
+const NO_TASKS: Task[] = [];
+
 export default function TaskListScreen() {
   const router = useRouter();
-  const { tasks, toggleTaskStatus, removeTask, restoreTask } = useTasks();
   const { colors } = useTheme();
+  // В Context больше нет задач: здесь только UI-состояние экрана (поиск, фильтр, плашка отмены).
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<TaskStatusFilter>('all');
-  // Доп. задание: последняя удалённая задача хранится до конца сеанса (только в памяти),
-  // пока видна кнопка «Отменить».
   const [lastDeleted, setLastDeleted] = useState<DeletedTask | null>(null);
+  // Отдельный флаг для pull-to-refresh: isRefetching стал бы true и после каждой мутации
+  // (инвалидация тоже перезапрашивает список), и спиннер дёргался бы без жеста пользователя.
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
 
-  const stats = useMemo(() => countTasks(tasks), [tasks]);
-  const visibleTasks = useMemo(() => selectVisibleTasks(tasks, { search, status }), [tasks, search, status]);
+  // ---------- Серверные данные ----------
 
-  // Через 5 секунд плашка исчезает (exiting-анимация в UndoBar).
-  // Новое удаление меняет key — таймер перезапускается.
+  // Все задачи — для счётчиков и прогресса (они не должны зависеть от выбранного фильтра).
+  const allTasksQuery = useTasksQuery('all');
+  // Задачи выбранного фильтра — сервер фильтрует сам: GET /tasks?status=… (доп. задание).
+  // Для «Все» это тот же ключ кэша, поэтому второго запроса не будет.
+  const listQuery = useTasksQuery(status);
+
+  const updateTask = useUpdateTask();
+  const deleteTask = useDeleteTask();
+  const createTask = useCreateTask();
+  const pendingIds = usePendingTaskIds();
+
+  const allTasks = allTasksQuery.data ?? NO_TASKS;
+  const listTasks = listQuery.data ?? NO_TASKS;
+  const stats = useMemo(() => countTasks(allTasks), [allTasks]);
+  // Поиск и сортировка по приоритету остаются на клиенте.
+  const visibleTasks = useMemo(() => selectVisibleTasks(listTasks, { search, status }), [listTasks, search, status]);
+
+  // ---------- Действия ----------
+
+  // Через 5 секунд плашка «Отменить» исчезает. Новое удаление меняет key — таймер перезапускается.
   useEffect(() => {
     if (!lastDeleted) return;
     const timer = setTimeout(() => setLastDeleted(null), UNDO_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [lastDeleted]);
+
+  const handleToggleStatus = (id: string) => {
+    if (pendingIds.has(id)) return; // предыдущий запрос по этой задаче ещё идёт
+    const task = listTasks.find((item) => item.id === id);
+    if (!task) return;
+    updateTask.mutate(
+      { id, input: { status: getNextStatus(task.status) } },
+      { onError: (error) => showRequestError('Не удалось изменить статус', error) }
+    );
+  };
 
   const handleDelete = (task: Task) =>
     confirmAction(
@@ -54,18 +101,33 @@ export default function TaskListScreen() {
         confirmLabel: 'Удалить',
         destructive: true,
       },
-      () => {
-        // Запоминаем позицию в исходном массиве, чтобы вернуть задачу туда же.
-        const index = tasks.findIndex((item) => item.id === task.id);
-        removeTask(task.id);
-        setLastDeleted({ task, index, key: Date.now() });
-      }
+      () =>
+        deleteTask.mutate(task.id, {
+          // Плашку показываем только после ответа сервера: задача действительно удалена.
+          onSuccess: () => setLastDeleted({ task, key: Date.now() }),
+          onError: (error) => showRequestError('Не удалось удалить задачу', error),
+        })
     );
 
+  // Доп. задание ЛР №5 на сервере: «отмена» удаления = повторное создание задачи с теми же данными.
+  // id и дата создания у неё будут новые — их назначает сервер.
   const handleUndo = () => {
     if (!lastDeleted) return;
-    restoreTask(lastDeleted.task, lastDeleted.index);
+    const { task } = lastDeleted;
     setLastDeleted(null);
+    createTask.mutate(taskToInput(task), {
+      onError: (error) => showRequestError('Не удалось вернуть задачу', error),
+    });
+  };
+
+  const handleRefresh = async () => {
+    setIsPullRefreshing(true);
+    try {
+      // refetch не бросает исключений: ошибка попадёт в состояние запроса и покажется на экране.
+      await Promise.all(status === 'all' ? [listQuery.refetch()] : [listQuery.refetch(), allTasksQuery.refetch()]);
+    } finally {
+      setIsPullRefreshing(false);
+    }
   };
 
   const resetFilters = () => {
@@ -73,16 +135,40 @@ export default function TaskListScreen() {
     setStatus('all');
   };
 
-  const emptyState =
-    tasks.length === 0 ? (
-      <EmptyState
-        icon="📋"
-        title="Список пока пуст"
-        description="Добавьте первую задачу, чтобы ничего не забыть."
-        actionLabel="Добавить задачу"
-        onAction={() => router.push(routes.newTask)}
-      />
-    ) : (
+  // ---------- Состояния списка ----------
+
+  const renderEmpty = () => {
+    // 1. Первая загрузка: данных ещё нет ни в кэше, ни в подстановке.
+    if (listQuery.isPending) return <LoadingState label="Загрузка задач…" />;
+
+    // 2. Ошибка без данных: показываем текст и кнопку повторной попытки.
+    if (listQuery.isError) {
+      return (
+        <EmptyState
+          icon="⚠️"
+          title="Не удалось загрузить задачи"
+          description={getErrorMessage(listQuery.error)}
+          actionLabel="Повторить"
+          onAction={() => void listQuery.refetch()}
+        />
+      );
+    }
+
+    // 3. Пустой список: у пользователя на сервере нет ни одной задачи.
+    if (allTasksQuery.isSuccess && allTasks.length === 0) {
+      return (
+        <EmptyState
+          icon="📋"
+          title="Список пока пуст"
+          description="Добавьте первую задачу, чтобы ничего не забыть."
+          actionLabel="Добавить задачу"
+          onAction={() => router.push(routes.newTask)}
+        />
+      );
+    }
+
+    // 4. Задачи есть, но под фильтр или поиск ничего не подошло.
+    return (
       <EmptyState
         icon="🔍"
         title="Ничего не найдено"
@@ -91,6 +177,10 @@ export default function TaskListScreen() {
         onAction={resetFilters}
       />
     );
+  };
+
+  // Данные уже есть, но фоновое обновление не удалось — показываем старый список и предупреждение.
+  const refreshFailed = listQuery.isError && listQuery.data !== undefined;
 
   return (
     <Screen padded={false}>
@@ -115,30 +205,48 @@ export default function TaskListScreen() {
           returnKeyType="search"
         />
         <SegmentedControl options={statusOptions} value={status} onChange={setStatus} />
+
+        {refreshFailed ? (
+          <Card style={[styles.banner, { borderColor: colors.warning }]}>
+            <Text style={[styles.bannerText, { color: colors.text }]}>
+              Не удалось обновить список: {getErrorMessage(listQuery.error)}
+            </Text>
+            <AppButton title="Повторить" variant="secondary" size="sm" onPress={() => void listQuery.refetch()} />
+          </Card>
+        ) : null}
       </View>
 
       <Animated.FlatList
         data={visibleTasks}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
-          // Layout-анимации появления/удаления. Задача удаляется из состояния сразу,
-          // а exiting проигрывается на «снимке» карточки и ничего не блокирует.
+          // Layout-анимации появления/удаления (ЛР №4): карточка исчезает,
+          // когда после успешного DELETE и инвалидации приходит новый список без неё.
           <Animated.View entering={listAnimations.entering} exiting={listAnimations.exiting}>
             {/* Свайп вправо — статус, влево — удаление с подтверждением (ЛР №5). */}
             <SwipeableTaskCard
               task={item}
+              isBusy={pendingIds.has(item.id)}
               onOpen={(id) => router.push(routes.taskDetails(id))}
               onEdit={(id) => router.push(routes.editTask(id))}
-              onToggleStatus={toggleTaskStatus}
+              onToggleStatus={handleToggleStatus}
               onDelete={handleDelete}
             />
           </Animated.View>
         )}
         // Соседние карточки плавно сдвигаются на место удалённой.
         itemLayoutAnimation={listAnimations.layout}
-        // При первом открытии экрана карточки не «въезжают» — анимируются только изменения.
         skipEnteringExitingAnimations
-        ListEmptyComponent={emptyState}
+        ListEmptyComponent={renderEmpty}
+        // Pull-to-refresh: потянуть список вниз → refetch.
+        refreshControl={
+          <RefreshControl
+            refreshing={isPullRefreshing}
+            onRefresh={handleRefresh}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
+          />
+        }
         // Пока видна плашка «Отменить», добавляем место снизу, чтобы она не закрывала последнюю карточку.
         contentContainerStyle={[styles.listContent, lastDeleted && styles.listContentWithUndo]}
         keyboardShouldPersistTaps="handled"
@@ -166,14 +274,15 @@ const styles = StyleSheet.create({
   },
   header: { fontSize: fontSize.heading, fontWeight: '700' },
   addButton: { marginBottom: spacing.sm + spacing.xs },
+  banner: { gap: spacing.sm, marginTop: spacing.sm },
+  bannerText: { fontSize: fontSize.body },
   listContent: { flexGrow: 1, paddingHorizontal: spacing.md, paddingBottom: spacing.md },
   listContentWithUndo: { paddingBottom: 96 },
 });
 
 interface DeletedTask {
+  /** Копия удалённой задачи — из неё создаём новую при «Отменить». */
   task: Task;
-  /** Позиция в исходном массиве задач до удаления. */
-  index: number;
   /** Уникален для каждого удаления: перезапускает таймер и анимацию плашки. */
   key: number;
 }

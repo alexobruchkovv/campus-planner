@@ -4,11 +4,16 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createQueryClient } from '../src/api/queryClient';
 import { AuthProvider } from '../src/auth/AuthContext';
-import { TasksProvider } from '../src/context/TasksContext';
 import { ThemeProvider } from '../src/context/ThemeContext';
 import { useAuth } from '../src/hooks/useAuth';
 import { useTheme } from '../src/hooks/useTheme';
+
+// Один QueryClient на всё приложение. Создаётся на уровне модуля, а НЕ внутри компонента:
+// `new QueryClient()` в теле функции пересоздавался бы при каждом рендере и терял кэш.
+const queryClient = createQueryClient();
 
 function RootLayoutNav() {
   const { theme, colors } = useTheme();
@@ -43,11 +48,12 @@ export default function RootLayout() {
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
         <ThemeProvider>
-          <AuthProvider>
-            <TasksProvider>
+          {/* QueryClientProvider снаружи AuthProvider: при выходе AuthContext очищает кэш запросов. */}
+          <QueryClientProvider client={queryClient}>
+            <AuthProvider>
               <RootLayoutNav />
-            </TasksProvider>
-          </AuthProvider>
+            </AuthProvider>
+          </QueryClientProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
