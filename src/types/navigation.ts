@@ -6,6 +6,7 @@ export type TaskRouteParams = {
 /** Все адреса приложения собраны в одном месте, чтобы экраны не собирали пути вручную. */
 export const routes = {
   home: '/',
+  login: '/login',
   settings: '/settings',
   newTask: '/task/new',
   taskDetails: (id: string) => ({ pathname: '/task/[id]', params: { id } }) as const,

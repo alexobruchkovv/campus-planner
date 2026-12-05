@@ -8,15 +8,21 @@ interface AppInputProps extends TextInputProps {
   error?: string;
   hint?: string;
   containerStyle?: StyleProp<ViewStyle>;
+  /** В React 19 ref — обычный проп: передаём его в TextInput (нужно, например, для focus()). */
+  ref?: React.Ref<AppInputHandle>;
 }
 
-export default function AppInput({ label, error, hint, containerStyle, style, ...inputProps }: AppInputProps) {
+/** Тип экземпляра TextInput (у него есть focus(), blur(), clear()). */
+export type AppInputHandle = React.ComponentRef<typeof TextInput>;
+
+export default function AppInput({ label, error, hint, containerStyle, style, ref, ...inputProps }: AppInputProps) {
   const { colors } = useTheme();
 
   return (
     <View style={[styles.container, containerStyle]}>
       {label ? <Text style={[styles.label, { color: colors.subtitle }]}>{label}</Text> : null}
       <TextInput
+        ref={ref}
         placeholderTextColor={colors.subtitle}
         accessibilityLabel={label}
         {...inputProps}

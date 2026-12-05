@@ -1,11 +1,11 @@
 import React from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import TaskForm from '../../../src/components/task/TaskForm';
-import TaskNotFound from '../../../src/components/task/TaskNotFound';
-import Screen from '../../../src/components/ui/Screen';
-import { useTasks } from '../../../src/hooks/useTasks';
-import { routes, TaskRouteParams } from '../../../src/types/navigation';
-import { CreateTaskInput } from '../../../src/types/task';
+import TaskForm from '../../../../src/components/task/TaskForm';
+import TaskNotFound from '../../../../src/components/task/TaskNotFound';
+import Screen from '../../../../src/components/ui/Screen';
+import { useTasks } from '../../../../src/hooks/useTasks';
+import { routes, TaskRouteParams } from '../../../../src/types/navigation';
+import { CreateTaskInput } from '../../../../src/types/task';
 
 export default function EditTaskScreen() {
   const { id } = useLocalSearchParams<TaskRouteParams>();
